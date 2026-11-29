@@ -1,10 +1,10 @@
 # UC-FoodWaste · SegFormer-B0 연구 저장소
 
-현재 연구는 팀원 SegFormer-B0 RGB 체크포인트의 Validation 성능 재현부터 시작한다. 팀원 원본을 `SegFormer/`에 보존했고, 최초 서버 실행과 재현 검증은 로컬 구성 검수 이후 진행한다. MSI와 Thermal 비교는 RGB 재현 이후 별도 설계한다.
+현재 연구의 Base Model은 SegFormer-B0다. 기존 RGB 체크포인트의 Validation 지표 수준 재현을 확인했다. 후속 연구는 소형 이물질과 MSI·Thermal 활용에 집중하며, 구체적인 실험 방법은 Error Analysis 검수 후 확정한다.
 
 - [SegFormer 독립 설치·실행 및 서버 검증](SegFormer/README.md)
 - [팀원 원본·Split·체크포인트 식별 기록](SegFormer/OVERVIEW.md)
-- [SF-RGB-R01 재현 계획](docs/experiments/SF-RGB-R01.md)
+- [SF-RGB-R01 재현 결과와 Error Analysis](docs/experiments/SF-RGB-R01.md)
 - [Common Evaluator v0.1](common_evaluator/README.md)
 
 ## 기존 YOLO 연구 문서

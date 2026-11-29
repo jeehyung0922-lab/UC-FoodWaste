@@ -4,11 +4,11 @@
 
 | 실험 ID | 상태 | 범위 |
 |---|---|---|
-| [SF-RGB-R01](docs/experiments/SF-RGB-R01.md) | 로컬 구성 완료, 재현 미실행 | 팀원 RGB 체크포인트의 Validation 추론 재현 |
+| [SF-RGB-R01](docs/experiments/SF-RGB-R01.md) | Validation 지표 수준 재현 완료 | RTX 5090 FP32, Threshold 0.137, 동일 Region ID 229/242, Pixel FPR 1.9989% |
 | `SF-RGB-T01` | 미승인 | 필요 시 기존 RGB 설정의 재학습 |
 | `SF-SENSOR-*` | 미승인 | 센서 가용성과 RGB 재현 검수 이후 비교 설계 |
 
-원본 ZIP, 체크포인트와 Split 식별 정보는 [SegFormer 원본 기록](SegFormer/OVERVIEW.md)에 있다. 기존 팀 제출은 CPU FP32이며, 공통 평가기 v0.1에서 229/242개 영역을 탐지했다. 재현에서는 고정 Threshold 0.137과 재선정 Threshold 결과를 구분해 기록한다.
+SegFormer-B0 RGB를 후속 연구의 Base Model로 확정했다. Common Evaluator v0.1에서 기존 CPU FP32와 RTX 5090 재현의 고정·재선정 Threshold가 모두 0.137이었다. 탐지 ID는 동일했으며 혼동행렬과 확률맵 파일 해시는 달랐다. 미탐 13개 중 12개는 5,000 px 미만이다. YOLO26s-sem과 DeepLabV3+는 초기 비교 이력으로 유지한다. JPG와 NPZ 전처리 차이가 있어 아키텍처의 독립적 우월성을 결론 내리지 않는다. [원본 식별 정보](SegFormer/OVERVIEW.md) · [재현 검증과 Error Analysis](docs/experiments/SF-RGB-R01.md)
 
 ## 기존 YOLO 연구 · Exp01 RGB Baseline
 

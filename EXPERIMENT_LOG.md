@@ -5,10 +5,15 @@
 | 실험 ID | 상태 | 범위 |
 |---|---|---|
 | [SF-RGB-R01](docs/experiments/SF-RGB-R01.md) | Validation 지표 수준 재현 완료 | RTX 5090 FP32, Threshold 0.137, 동일 Region ID 229/242, Pixel FPR 1.9989% |
-| `SF-RGB-T01` | 미승인 | 필요 시 기존 RGB 설정의 재학습 |
+| [SF-RGB-T01](docs/experiments/SF-RGB-Loss_Comparison.md) | 설계 완료 · 미실행 | CE + Dice 대조군 및 수렴 진단 |
+| [SF-RGB-T02](docs/experiments/SF-RGB-Loss_Comparison.md) | 설계 완료 · 미실행 | Focal + Dice, gamma 2, 별도 alpha 없음 |
+| [SF-RGB-T03](docs/experiments/SF-RGB-Loss_Comparison.md) | 설계 완료 · 미실행 | CE + Tversky, alpha_FP 0.3, beta_FN 0.7 |
+| [SF-RGB-T04](docs/experiments/SF-RGB-Loss_Comparison.md) | 설계 완료 · 미실행 | Size-aware CE + Dice, Binary GT 유지 |
 | `SF-SENSOR-*` | 미승인 | 센서 가용성과 RGB 재현 검수 이후 비교 설계 |
 
 SegFormer-B0 RGB를 후속 연구의 Base Model로 확정했다. Common Evaluator v0.1에서 기존 CPU FP32와 RTX 5090 재현의 고정·재선정 Threshold가 모두 0.137이었다. 탐지 ID는 동일했으며 혼동행렬과 확률맵 파일 해시는 달랐다. 미탐 13개 중 12개는 5,000 px 미만이다. YOLO26s-sem과 DeepLabV3+는 초기 비교 이력으로 유지한다. JPG와 NPZ 전처리 차이가 있어 아키텍처의 독립적 우월성을 결론 내리지 않는다. [원본 식별 정보](SegFormer/OVERVIEW.md) · [재현 검증과 Error Analysis](docs/experiments/SF-RGB-R01.md)
+
+Loss 사전 분석을 종료했다. Train 374장의 Polygon 1,036개 중 163개가 5,000 px 미만이며 면적 비중은 1.58%다. GT–Polygon 차이는 119장, 전역 IoU 99.1364%, GT 전경 대비 XOR 0.8636%였다. 최대 불일치 사례 두 장의 직선은 원본 좌표에 있으며 평가기 Clipping·Resize에서 생성되지 않았다. 기존 GT·Annotation을 유지한다. RTX 5090 통합 default 환경에서는 Validation 추론 84/84를 완료했다는 기록이 있으며 기존 환경과의 평가 수치 일치는 미검증이다. [사전 분석 및 Loss 비교 설계](docs/experiments/SF-RGB-Loss_Comparison.md)
 
 ## 기존 YOLO 연구 · Exp01 RGB Baseline
 

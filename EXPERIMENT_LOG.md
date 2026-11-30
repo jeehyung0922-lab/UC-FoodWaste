@@ -5,10 +5,10 @@
 | 실험 ID | 상태 | 범위 |
 |---|---|---|
 | [SF-RGB-R01](docs/experiments/SF-RGB-R01.md) | Validation 지표 수준 재현 완료 | RTX 5090 FP32, Threshold 0.137, 동일 Region ID 229/242, Pixel FPR 1.9989% |
-| [SF-RGB-T01](docs/experiments/SF-RGB-Loss_Comparison.md) | CPU 검증 완료 · 학습 미실행 | CE + Dice 대조군 및 수렴 진단 |
-| [SF-RGB-T02](docs/experiments/SF-RGB-Loss_Comparison.md) | CPU 검증 완료 · 학습 미실행 | Focal + Dice, gamma 2, 별도 alpha 없음 |
-| [SF-RGB-T03](docs/experiments/SF-RGB-Loss_Comparison.md) | CPU 검증 완료 · 학습 미실행 | CE + Tversky, alpha_FP 0.3, beta_FN 0.7, smoothing 0.5 |
-| [SF-RGB-T04](docs/experiments/SF-RGB-Loss_Comparison.md) | CPU 검증 및 Train Map 생성 완료 · 학습 미실행 | Size-aware CE + Dice, Binary GT 유지 |
+| [SF-RGB-T01](docs/experiments/SF-RGB-Loss_Comparison.md) | 20 Epoch · 공통 Validation 완료 | CE + Dice, Epoch 20 소형 30/42 · 전체 229/242 |
+| [SF-RGB-T02](docs/experiments/SF-RGB-Loss_Comparison.md) | 20 Epoch · 공통 Validation 완료 | Focal + Dice, Epoch 20 소형 32/42 · 전체 231/242 |
+| [SF-RGB-T03](docs/experiments/SF-RGB-Loss_Comparison.md) | 20 Epoch · 공통 Validation 완료 | CE + Tversky, Epoch 20 소형 31/42 · 전체 230/242 |
+| [SF-RGB-T04](docs/experiments/SF-RGB-Loss_Comparison.md) | 20 Epoch · 공통 Validation 완료 | Size-aware CE + Dice, Epoch 20 소형 29/42 · 전체 228/242 |
 | `SF-SENSOR-*` | 미승인 | 센서 가용성과 RGB 재현 검수 이후 비교 설계 |
 
 SegFormer-B0 RGB를 후속 연구의 Base Model로 확정했다. Common Evaluator v0.1에서 기존 CPU FP32와 RTX 5090 재현의 고정·재선정 Threshold가 모두 0.137이었다. 탐지 ID는 동일했으며 혼동행렬과 확률맵 파일 해시는 달랐다. 미탐 13개 중 12개는 5,000 px 미만이다. YOLO26s-sem과 DeepLabV3+는 초기 비교 이력으로 유지한다. JPG와 NPZ 전처리 차이가 있어 아키텍처의 독립적 우월성을 결론 내리지 않는다. [원본 식별 정보](SegFormer/OVERVIEW.md) · [재현 검증과 Error Analysis](docs/experiments/SF-RGB-R01.md)

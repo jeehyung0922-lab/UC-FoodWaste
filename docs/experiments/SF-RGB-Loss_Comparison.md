@@ -1,6 +1,6 @@
 # SegFormer-B0 RGB Loss 비교 설계
 
-**상태** 사전 분석 종료, 구현 설계 완료. T01–T04의 구현·Smoke·학습은 미실행이다. 공통 Epoch 수와 체크포인트 선정 규칙은 T01 수렴 분석 뒤 사용자 검수에서 확정한다.
+**상태** 사전 분석 및 구현 완료. 로컬 CPU에서 합성 Loss·gradient, Weight Map 규칙, 실제 Train Map의 무결성을 검증했다. 서버 모델 로딩·GPU Smoke·학습은 미실행이다. 공통 Epoch 수와 체크포인트 선정 규칙은 T01 수렴 분석 뒤 사용자 검수에서 확정한다.
 
 ## 목적과 연구 질문
 
@@ -29,7 +29,7 @@ SegFormer-B0 RGB의 소형 이물질 Region Recall을 기존 Common Evaluator의
 - **SF-RGB-T02 · Focal + Dice**
   `mean((1 − p_t,i)^2 × CE_i) + DiceLoss`. `gamma=2`, 별도 클래스 alpha 가중치는 없다. 쉬운 픽셀의 기여를 줄였을 때 낮은 확률로 미탐한 소형 Region의 Recall이 올라가는지 검증한다.
 - **SF-RGB-T03 · CE + Tversky**
-  `mean(CE_i) + 1 − (TP + s) / (TP + 0.3×FP + 0.7×FN + s)`. `alpha_FP=0.3`, `beta_FN=0.7`. **스무딩 제안은 `s=0.5`**다. 이 정의로 alpha=beta=0.5의 진단 케이스가 원본 Dice(+1)와 대수적으로 일치한다. 구현 전에 빈 전경 처리와 함께 검토한다. 높은 FN 페널티의 소형 Recall 개선과 FPR 부담을 함께 본다.
+  `mean(CE_i) + 1 − (TP + 0.5) / (TP + 0.3×FP + 0.7×FN + 0.5)`. alpha=beta=0.5의 진단 케이스가 원본 Dice(+1)와 대수적으로 일치한다. 높은 FN 페널티의 소형 Recall 개선과 FPR 부담을 함께 본다.
 - **SF-RGB-T04 · Size-aware CE + Dice**
   `sum(w_i × CE_i) / sum(w_i) + DiceLoss`. Dice 항에는 가중치를 적용하지 않는다. 면적에 따라 소형 GT 픽셀의 CE 기여를 높였을 때 소형 Region Recall이 개선되는지 검증한다.
 
@@ -40,11 +40,11 @@ SegFormer-B0 RGB의 소형 이물질 Region Recall을 기존 Common Evaluator의
 3. 공식 Binary GT에서 배경인 위치는 항상 1로 되돌린다. Polygon 밖의 GT 전경도 1이다. Binary GT는 기존 로더와 같은 nearest 및 이진화로 읽으며 원본 라벨이나 마스크 파일을 수정하지 않는다.
 4. 새 실행 경로에 이미지 ID별 H512×W768 `uint8` NPY Weight Map과 Manifest를 생성하는 방식으로 설계한다. Manifest에는 374개 ID, Split·Train Annotation·GT·래스터화 소스 해시와 규칙, 파일별 해시를 기록한다. 학습 로더는 현재 샘플 ID로 일대일 대응하고 누락·중복·다른 Split·Shape·값·해시 불일치 시 중단한다. Validation에는 Weight Map을 붙이지 않는다.
 
-## 원본 코드 확인과 구현 예정 파일
+## 원본 코드 확인과 구현 파일
 
 원본 [`SegFormer/segformer.py`](../../SegFormer/segformer.py)의 `segmentation_loss`(175행)는 CE와 배치 전경 soft Dice를 합산한다. `train`(201행)은 226–243행에서 기존 AMP 학습과 epoch별 평균 총 Loss를 기록하고 마지막 epoch만 `save_pretrained`로 저장한다. Validation 평가와 best 선택은 없다. `main`(337행)의 `train` CLI에는 `--epochs`, `--encoder`, `--encoder-revision` 등이 있으나 Loss 선택 옵션은 없다. [`dataset.py`](../../SegFormer/dataset.py)의 `TrainingMasks`와 원본의 `Samples`, `assemble_model`, `aligned_logits`, 체크포인트 형식과 `export`를 재사용할 수 있다.
 
-| 구현 예정 파일 | 역할 |
+| 구현 파일 | 역할 |
 |---|---|
 | `SegFormer/research/train_rgb_loss.py` | 별도 학습 진입점. 원본 데이터·모델·내보내기 함수 재사용, 구간별 체크포인트와 로그 관리. 원본 스크립트 및 경로는 유지 |
 | `SegFormer/research/losses.py` | Loss별 FP32 계산, 매개변수 검증, 총 Loss 및 항별 값 반환 |
@@ -77,15 +77,42 @@ $py = 'C:\Users\pepslab\venvs\user4\default\Scripts\python.exe'
 & $py -c "import torch, transformers, numpy, PIL, safetensors; print(torch.__version__, torch.version.cuda, transformers.__version__)"
 ```
 
-다음은 **미구현 CLI 설계 예시**다. `$common`에는 승인된 `--npz-dir`, `--masks`, `--split`, `--initial-state`, `--batch-size`, `--device`와 추후 확정된 `--epochs`를 넣는다. 실행 전 Smoke를 검토하고 사용자 승인을 받는다.
+아래는 서버에서 저장소 루트를 기준으로 사용할 명령이다. 승인 후 기존 default Python으로 실행한다. `$masks`와 `$valMasks`는 실제 승인 마스크 경로로 설정한다. `--val-masks`에는 PNG가 바로 있는 폴더를 사용한다. 초기 상태 준비는 공통 1회이며, 아래 upstream revision은 기존 팀 학습 revision으로 확인된 값이 아니다. 승인된 로컬 MiT-B0 분류 Encoder를 지정하려면 `--encoder <로컬 폴더> --offline`을 쓴다.
 
 ```powershell
-& $py SegFormer/research/build_train_weight_maps.py --split $split --annotations $annotations --masks $masks --out $maps
+$init = 'runs/segformer/initial_rgb_loss_v1'
+$npz = 'data/multimodal/images'
+$masks = 'data/data_processed/masks'
+$valMasks = 'data/data_processed/masks'
+$split = 'SegFormer/data_split.csv'
+& $py SegFormer/research/train_rgb_loss.py --create-initial-state --encoder nvidia/mit-b0 --encoder-revision 80983a413c30d36a39c20203974ae7807835e2b4 --out $init
+$common = @('--npz-dir',$npz,'--masks',$masks,'--val-masks',$valMasks,'--split',$split,'--initial-state',$init,'--batch-size','2','--device','cuda','--epochs','20')
 & $py SegFormer/research/train_rgb_loss.py @common --experiment SF-RGB-T01 --loss ce-dice --out runs/segformer/SF-RGB-T01
+```
+
+위 20 Epoch는 T01 첫 진단용이다. 이후에는 공통 Epoch를 확정한 뒤 `$common`에 반영한다. 아래 세 실행과 Map 생성은 후속 사용을 위한 예시다.
+
+```powershell
+$maps = 'runs/segformer/train_weight_maps_v1'
+& $py SegFormer/research/build_train_weight_maps.py --split $split --annotations $annotations --masks $masks --out $maps
 & $py SegFormer/research/train_rgb_loss.py @common --experiment SF-RGB-T02 --loss focal-dice --gamma 2 --out runs/segformer/SF-RGB-T02
-& $py SegFormer/research/train_rgb_loss.py @common --experiment SF-RGB-T03 --loss ce-tversky --alpha-fp 0.3 --beta-fn 0.7 --out runs/segformer/SF-RGB-T03
+& $py SegFormer/research/train_rgb_loss.py @common --experiment SF-RGB-T03 --loss ce-tversky --alpha-fp 0.3 --beta-fn 0.7 --smoothing 0.5 --out runs/segformer/SF-RGB-T03
 & $py SegFormer/research/train_rgb_loss.py @common --experiment SF-RGB-T04 --loss size-aware-ce-dice --weight-maps $maps --out runs/segformer/SF-RGB-T04
 ```
+
+로컬 생성본 `runs/segformer/train_weight_maps_v1/`에는 NPY 374개와 `manifest.json`이 있다. 서버 생성 시 `$annotations`에 승인된 원본 Polygon CSV 경로를 지정한다. 로컬 생성본을 사용할 때는 권한 있는 내부 전송 경로로 폴더 전체를 복사하고 서버에서 Manifest SHA-256을 대조한다. 로컬 Manifest의 SHA-256은 `10c796aba2d4611ae6985b95acbbf39fe925d93381907197ae1923280ee2859e`이다. 로더는 입력된 Train GT와 모든 NPY를 해시 검증한다. 공개 GitHub에는 원본, Map, 가중치를 올리지 않는다.
+
+각 epoch에 Train/Validation Loss·항별 값, LR, Train 및 Validation 시간과 safetensors를 `epochs.csv`, `checkpoints/epoch_NNN/`에 남긴다. Validation Loss는 FP32에서 계산한다. T04의 Validation Loss는 Train Map을 적용하지 않은 단위 가중치 CE + Dice다. 체크포인트 선택은 자동으로 수행하지 않는다. 평가할 epoch를 지정해 원본 export와 Common Evaluator를 연결한다.
+
+```powershell
+$run = 'runs/segformer/SF-RGB-T01'
+$epoch = 'epoch_020' # 평가할 epoch로 변경
+$probs = "$run/probabilities/$epoch"
+& $py SegFormer/segformer.py export --checkpoint "$run/checkpoints/$epoch" --npz-dir $npz --split $split --device cuda --out $probs
+& $evalPy common_evaluator/main.py evaluate --model "SF-RGB-T01 $epoch" --maps $probs --assets $validationAssets --out "$run/validation/$epoch"
+```
+
+`summarize_loss_runs.py --run $run --out <새 경로>`는 Matplotlib이 있는 기존 로컬 환경에서 실행한다. 여러 실행은 `--run`을 반복한다. 요약기는 공통 초기 상태·학습 조건·데이터 식별자와 평가 provenance를 대조하고, 평가한 epoch만 평가 지표를 결합한다.
 
 ## 구현 검증 계획
 

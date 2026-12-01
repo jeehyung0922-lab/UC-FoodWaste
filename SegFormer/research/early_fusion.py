@@ -1,8 +1,9 @@
 """Prepare and run SF-MM-M01 using the SF-RGB-T02 training path."""
 import argparse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -46,7 +47,7 @@ def check_transfer(rgb, multimodal):
     if expected.keys() != multimodal.keys():
         raise ValueError("Expanded model state keys differ")
     for name, value in expected.items():
-        if not torch.equal(value, multimodal[name]):
+        if value.dtype != multimodal[name].dtype or not torch.equal(value, multimodal[name]):
             raise ValueError(f"Expanded model tensor differs: {name}")
 
 
@@ -162,6 +163,58 @@ def run_training(args):
               args.normalization_manifest,args.split,sensor,names))
 
 
+def precision_switches():
+    """Select one PyTorch precision API generation."""
+    if hasattr(torch.backends, "fp32_precision"):
+        return [
+            ("global", torch.backends, "fp32_precision", "ieee"),
+            ("cuda_matmul", torch.backends.cuda.matmul, "fp32_precision", "ieee"),
+            ("cudnn", torch.backends.cudnn, "fp32_precision", "ieee"),
+            ("cudnn_conv", torch.backends.cudnn.conv, "fp32_precision", "ieee"),
+        ]
+    return [
+        ("cuda_matmul_allow_tf32", torch.backends.cuda.matmul, "allow_tf32", False),
+        ("cudnn_allow_tf32", torch.backends.cudnn, "allow_tf32", False),
+    ]
+
+
+@contextmanager
+def ieee_cuda():
+    switches = precision_switches()
+    original = [getattr(backend, attr) for _, backend, attr, _ in switches]
+    try:
+        for _, backend, attr, value in switches:
+            setattr(backend, attr, value)
+        yield
+    finally:
+        for (_, backend, attr, _), value in zip(switches, original):
+            setattr(backend, attr, value)
+
+
+def fp32_outputs(rgb, multi, x):
+    projection = PROJECTION.removesuffix(".weight")
+    with torch.inference_mode(), torch.autocast(x.device.type, enabled=False):
+        results = []
+        for model, inputs in ((rgb, x[:, :3]), (multi, x)):
+            if model.training or inputs.dtype != torch.float32:
+                raise ValueError("Smoke comparison requires eval mode and FP32 inputs")
+            first = model.get_submodule(projection)(inputs)
+            logits = model(inputs).logits
+            if first.dtype != torch.float32 or logits.dtype != torch.float32:
+                raise ValueError("Smoke comparison produced non-FP32 outputs")
+            results.append((first.cpu(), logits.cpu()))
+    return results
+
+
+def difference(reference, observed):
+    if reference.shape != observed.shape or not reference.isfinite().all() or not observed.isfinite().all():
+        raise ValueError("Incompatible or non-finite comparison outputs")
+    delta = (reference-observed).abs()
+    failed = delta > 2e-5 + 1e-4 * reference.abs()
+    return dict(shape=list(reference.shape), mismatched=int(failed.sum()), elements=reference.numel(),
+                max_absolute=float(delta.max()), mean_absolute=float(delta.mean()))
+
+
 def smoke(args):
     from segformer import aligned_logits, select_device
     from transformers import SegformerForSemanticSegmentation as Model
@@ -170,21 +223,55 @@ def smoke(args):
     if initial_identity(args.rgb_initial)["files"] != baseline["initial_state"]["files"]:
         raise ValueError("RGB initial state differs from T02")
     mm_identity(args.initial_state, baseline)
-    rgb = Model.from_pretrained(args.rgb_initial, local_files_only=True, use_safetensors=True).eval()
-    multi = Model.from_pretrained(args.initial_state, local_files_only=True, use_safetensors=True).eval()
+    rgb, rgb_details = Model.from_pretrained(args.rgb_initial, local_files_only=True, use_safetensors=True,
+                                             output_loading_info=True)
+    multi, mm_details = Model.from_pretrained(args.initial_state, local_files_only=True, use_safetensors=True,
+                                              output_loading_info=True)
+    if any(rgb_details.values()) or any(mm_details.values()):
+        raise ValueError(f"Smoke checkpoint load mismatch: RGB={rgb_details}, 19ch={mm_details}")
+    rgb.eval()
+    multi.eval()
     check_transfer(rgb.state_dict(), multi.state_dict())
     seed_training()
     device = select_device(args.device)
     cuda = device.type == "cuda"
-    rgb.to(device)
-    multi.to(device)
+    rgb.to(device=device,dtype=torch.float32)
+    multi.to(device=device,dtype=torch.float32)
     height, width = GRID if cuda else (64, 96)
-    x = torch.randn(2 if cuda else 1, 19, height, width,device=device)
-    with torch.no_grad():
-        rgb_logits, mm_logits = rgb(x[:,:3]).logits, multi(x).logits
-        err = (rgb_logits - mm_logits).abs().max().item()
-        torch.testing.assert_close(rgb_logits, mm_logits, rtol=1e-4, atol=2e-5)
-    del rgb_logits, mm_logits
+    x = torch.randn(2 if cuda else 1, 19, height, width,device=device,dtype=torch.float32)
+    default = fp32_outputs(rgb,multi,x)
+    def report(a,b):
+        return dict(projection=difference(a[0],b[0]), logits=difference(a[1],b[1]))
+    diagnostic = dict(exact_checkpoint_tensors=True, torch_version=torch.__version__,
+                      device=str(device), eval_mode=True, dtype="float32", autocast=False,
+                      device_default=report(*default))
+    gate = default
+    if cuda:
+        diagnostic["cuda_default_precision"] = {name:getattr(backend, attr)
+                                                 for name,backend,attr,_ in precision_switches()}
+        diagnostic["precision_env"] = {name:os.environ.get(name) for name in
+                                        ("NVIDIA_TF32_OVERRIDE","TORCH_ALLOW_TF32_CUBLAS_OVERRIDE")}
+    if args.diagnose_fp32:
+        if not cuda:
+            raise ValueError("--diagnose-fp32 requires CUDA to compare with CPU")
+        if os.environ.get("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE") == "1":
+            raise ValueError("Clear TORCH_ALLOW_TF32_CUBLAS_OVERRIDE for an IEEE comparison")
+        with ieee_cuda():
+            gate = fp32_outputs(rgb,multi,x)
+        diagnostic["cuda_ieee"] = report(*gate)
+        rgb.cpu()
+        multi.cpu()
+        torch.set_num_threads(min(os.cpu_count() or 1, 8))
+        cpu = fp32_outputs(rgb,multi,x.cpu())
+        diagnostic["cpu_fp32"] = report(*cpu)
+        diagnostic["cpu_vs_cuda_ieee_rgb"] = report(cpu[0],gate[0])
+        diagnostic["cpu_vs_cuda_ieee_19ch"] = report(cpu[1],gate[1])
+        multi.to(device)
+    print(json.dumps(diagnostic),flush=True)
+    if args.diagnose_fp32:
+        torch.testing.assert_close(cpu[1][1],cpu[0][1],rtol=1e-4,atol=2e-5)
+    torch.testing.assert_close(gate[1][1],gate[0][1],rtol=1e-4,atol=2e-5)
+    err = difference(gate[0][1],gate[1][1])["max_absolute"]
     del rgb
     multi.train()
     if cuda:
@@ -232,6 +319,8 @@ def main():
                 command.add_argument(f"--{name}",type=Path,required=True)
         if mode == "smoke":
             command.add_argument("--device",choices=("cuda","cpu"),default="cuda")
+            command.add_argument("--diagnose-fp32",action="store_true",
+                                 help="Compare CUDA default, CUDA IEEE and CPU FP32 on identical inputs")
     args = parser.parse_args()
     if getattr(args,"out",None) and args.out.exists():
         parser.error("Choose a new output path")

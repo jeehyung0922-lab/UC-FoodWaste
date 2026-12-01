@@ -51,6 +51,18 @@ if ($LASTEXITCODE -ne 0) { throw 'M01 Smoke failed' }
 
 Smoke는 합성 batch 2의 H512×W768에서 FP32 raw logits 일치와 FP16 AMP backward, 추가 16채널 gradient, GPU 피크 할당 메모리를 확인한다. Optimizer step은 수행하지 않는다. 출력이 유한하고 모든 검증이 통과한 뒤 학습 승인을 받는다.
 
+### RTX 5090 초기 출력 수치 차이 진단
+
+서버 보고에서 raw logits 98,304개 중 13개가 허용오차를 벗어났다. 최대 절대 차이는 `2.63983e-5`, 최대 상대 차이는 `1.52640e-2`였다. 기존 비교는 `rtol=1e-4`, `atol=2e-5`다. 실패가 `assert_close`에서 발생했으므로 당시 코드에서는 그 앞의 전체 상태 텐서 일치 검사를 통과했다. 해당 서버의 체크포인트 파일과 런타임을 로컬에서 다시 읽어 확인하지는 않았다.
+
+```powershell
+& $py $code smoke --device cuda --diagnose-fp32 --t02-config $base --rgb-initial $rgb --initial-state $initial
+```
+
+진단은 체크포인트 해시와 로딩 상태를 확인하고, RGB 커널·bias·나머지 상태의 정확한 일치 및 추가 16채널의 0을 검증한다. 동일 입력에서 **CUDA 기본 정책**, **CUDA IEEE 설정**, **CPU FP32** 각각의 첫 projection과 전체 raw logits 차이를 출력한다. 모델은 비교 중 eval·FP32이고 autocast는 끈다. 장치 간 차이는 참고치이며 CUDA IEEE 내부 및 CPU 내부 비교에는 기존 허용오차를 적용한다. IEEE 설정은 해당 비교에만 사용하고 FP16 Smoke 전에 복원한다.
+
+기본 정책에서 실패하고 IEEE와 CPU 내부 비교가 통과하면 CUDA 정밀도 정책의 영향을 지지한다. IEEE에서도 projection 차이가 나타나면 입력 채널 수에 따른 CUDA 커널·누산 순서 차이를 추가로 검토한다. CPU에서도 차이가 크거나 텐서 일치 검사가 실패하면 원인을 확인할 때까지 기준을 완화하지 않는다. 출력 오차로 확인된 뒤에만 반복 측정과 Polygon 평가에 영향이 없는지에 근거해 허용오차 조정을 검토한다.
+
 ```powershell
 & $py $code train --t02-config $base --initial-state $initial --normalization-manifest $norm `
   --split $split --npz-dir $npz --masks $masks --val-masks $masks --out $run

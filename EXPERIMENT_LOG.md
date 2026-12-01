@@ -11,6 +11,7 @@
 | [SF-RGB-T04](docs/experiments/SF-RGB-Loss_Comparison.md) | 20 Epoch · 공통 Validation 완료 | Size-aware CE + Dice, Epoch 20 소형 29/42 · 전체 228/242 |
 | [SF-MM-M01](docs/experiments/SF-MM-M01.md) | 20 Epoch · 공통 Validation 완료(잠정, seed 42) | 19채널 Early Fusion, Epoch 20 소형 33/42 · 전체 233/242 · FPR 1.9947%. 보조 Epoch 10 소형 35/42 · 전체 235/242 |
 | [SF-MM-M02](docs/experiments/SF-MM-M02.md) | 20 Epoch · 공통 Validation 및 센서 제거 분석 완료(잠정, seed 42) | Epoch 20 Full 전체 230/242 · 소형 32/42 · 초소형 7/12 · FPR 1.9988%. 센서 제거 FPR 제약하 전체 182/242(No MSI), 211/242(No Thermal), 65/242(RGB-only) |
+| [SF-MM-M01 Ablation](docs/experiments/SF-MM-M01-Ablation.md) | 구현 및 로컬 검증 · 서버 추론 대기 | Epoch 20 고정 가중치, 정규화 후 입력 채널 제거. M02와 고정 Threshold 및 FPR 제약 결과를 비교할 예정 |
 
 SegFormer-B0 RGB를 후속 연구의 Base Model로 확정했다. Common Evaluator v0.1에서 기존 CPU FP32와 RTX 5090 재현의 고정·재선정 Threshold가 모두 0.137이었다. 탐지 ID는 동일했으며 혼동행렬과 확률맵 파일 해시는 달랐다. 미탐 13개 중 12개는 5,000 px 미만이다. YOLO26s-sem과 DeepLabV3+는 초기 비교 이력으로 유지한다. JPG와 NPZ 전처리 차이가 있어 아키텍처의 독립적 우월성을 결론 내리지 않는다. [원본 식별 정보](SegFormer/OVERVIEW.md) · [재현 검증과 Error Analysis](docs/experiments/SF-RGB-R01.md)
 

@@ -92,7 +92,7 @@ def report(stage, results, details, totals, threshold=None):
         source_runs=["full", "no_msi", "no_thermal", "rgb_only"]), indent=2)+"\n", encoding="utf-8")
 
 
-def compare(modes, assets, out):
+def compare(modes, assets, out, *, experiment="SF-MM-M02", expected_threshold=None):
     asset, bundle, pixels = load_bundle(assets)
     if len(bundle["images"]) != 84 or len(bundle["regions"]) != 242:
         raise ValueError("Expected fixed Validation (84 images, 242 regions)")
@@ -120,11 +120,13 @@ def compare(modes, assets, out):
         summaries, detail, groups = {}, {}, {}
         for mode, path in paths.items():
             target = controlled / mode
-            summaries[mode] = evaluate(f"SF-MM-M02 Epoch 20 {mode}", path, assets, target)
+            summaries[mode] = evaluate(f"{experiment} Epoch 20 {mode}", path, assets, target)
             detail[mode] = csv_rows(target / "per_region_metrics.csv")
             groups[mode] = csv_rows(target / "group_metrics.csv")
         report(stage / "fpr_controlled", summaries, detail, groups)
         threshold = summaries["full"]["selected_threshold"]
+        if expected_threshold is not None and threshold != expected_threshold:
+            raise ValueError(f"Full Threshold {threshold} differs from reference {expected_threshold}")
         fixed, detail, groups = {}, {}, {}
         with np.load(pixels, allow_pickle=False) as archive:
             for mode, maps in matched.items():

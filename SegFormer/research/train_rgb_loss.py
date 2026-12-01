@@ -129,7 +129,7 @@ def run_epoch(model, loader, args, aligned_logits, device, optimizer=None, scale
 
 
 def train(args, *, modalities=("rgb",), prepared_normalization=None, state_validator=initial_identity,
-          controls=CONTROL):
+          controls=CONTROL, model_class=None, record_gpu_memory=False):
     from segformer import (LABELS, SPLIT_SHA, VAL_SHA, Samples, SensorInputs, TrainingMasks,
                            aligned_logits, check_b0, fit_normalization, select_device, split_ids)
     from transformers import SegformerForSemanticSegmentation
@@ -158,17 +158,22 @@ def train(args, *, modalities=("rgb",), prepared_normalization=None, state_valid
                 dataset = WeightedSamples(dataset, WeightMaps(args.weight_maps, train_names, args.split, train_masks))
             val_dataset = Samples(val_input, val_names, normalization, val_masks)
             fingerprints = {}
+            val_npz_sha256 = {}
             for name, sensor, masks in (("train", train_input, train_masks), ("val", val_input, val_masks)):
                 content = hashlib.sha256()
                 for image_id, path in sensor.packed_files.items():
-                    content.update(f"{image_id}:{digest(path)}:{mask_digest(masks.read(image_id))}\n".encode())
+                    file_hash = digest(path)
+                    content.update(f"{image_id}:{file_hash}:{mask_digest(masks.read(image_id))}\n".encode())
+                    if record_gpu_memory and name == "val":
+                        val_npz_sha256[image_id] = file_hash
                 fingerprints[name] = content.hexdigest()
             expected = getattr(args, "expected_data_sha256", None)
             if expected is not None and fingerprints != expected:
-                raise ValueError("Train/Validation input or mask fingerprints differ from T02")
+                raise ValueError("Train/Validation input or mask fingerprints differ from the reference run")
             log_training(args, identity, device, dataset, val_dataset, train_input.source_info(),
                          normalization, LABELS, SPLIT_SHA, VAL_SHA, fingerprints, aligned_logits, check_b0,
-                         SegformerForSemanticSegmentation, transformers.__version__, controls)
+                         model_class or SegformerForSemanticSegmentation, transformers.__version__, controls,
+                         record_gpu_memory=record_gpu_memory, val_npz_sha256=val_npz_sha256)
         finally:
             val_masks.close()
     finally:
@@ -177,7 +182,7 @@ def train(args, *, modalities=("rgb",), prepared_normalization=None, state_valid
 
 def log_training(args, identity, device, dataset, val_dataset, sources, normalization,
                  labels, split_sha, val_sha, fingerprints, aligned_logits, check_b0, model_class, transformers_version,
-                 controls=CONTROL):
+                 controls=CONTROL, *, record_gpu_memory=False, val_npz_sha256=None):
     model, details = model_class.from_pretrained(args.initial_state, local_files_only=True,
                                                 use_safetensors=True, output_loading_info=True)
     check_b0(model.config)
@@ -194,6 +199,11 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
     spec = dict(model="SegFormer-B0", modalities=controls["modalities"], grid_hw=[512, 768], label2id=labels,
                 normalization=normalization, sources=sources, train_images=len(dataset),
                 split_sha256_lf=split_sha, validation_ids_sha256=val_sha)
+    if record_gpu_memory:
+        spec.update(architecture=model.config.sssa_stem, initialization=identity["initialization"],
+                    validation_npz_sha256=val_npz_sha256,
+                    parameters=sum(p.numel() for p in model.parameters()),
+                    stem_parameters=sum(p.numel() for p in model.segformer.encoder.patch_embeddings[0].proj.parameters()))
     args.out.mkdir(parents=True, exist_ok=False)
     cfg = dict(experiment=args.experiment, loss=args.loss, gamma=args.gamma, alpha_fp=args.alpha_fp,
                beta_fn=args.beta_fn, smoothing=args.smoothing, epochs=args.epochs, controls=controls,
@@ -205,29 +215,39 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
                evaluation_space="fixed Validation 84")
     if getattr(args, "normalization_manifest", None):
         cfg["normalization_manifest_sha256"] = digest(args.normalization_manifest)
+    if record_gpu_memory:
+        cfg.update(parameters=spec["parameters"], stem_parameters=spec["stem_parameters"])
     write_json(args.out / "run_config.json", cfg)
     columns = ("epoch", "train_loss", "train_pixel_term", "train_overlap_term", "val_loss", "val_pixel_term",
                "val_overlap_term", "learning_rate", "train_seconds", "val_seconds", "checkpoint", "checkpoint_sha256")
+    if record_gpu_memory:
+        columns += ("train_peak_allocated_bytes", "val_peak_allocated_bytes")
     with (args.out / "epochs.csv").open("x", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(columns)
         f.flush()
         for epoch in range(1, args.epochs + 1):
             lr = optimizer.param_groups[0]["lr"]
+            if record_gpu_memory:
+                torch.cuda.reset_peak_memory_stats(device)
             start = time.perf_counter()
             tr = run_epoch(model, loaders[0], args, aligned_logits, device, optimizer, scaler)
             torch.cuda.synchronize(device)
             train_seconds = time.perf_counter() - start
+            if record_gpu_memory:
+                train_peak = torch.cuda.max_memory_allocated(device)
+                torch.cuda.reset_peak_memory_stats(device)
             start = time.perf_counter()
             va = run_epoch(model, loaders[1], args, aligned_logits, device)
             torch.cuda.synchronize(device)
             val_seconds = time.perf_counter() - start
+            memory = (train_peak, torch.cuda.max_memory_allocated(device)) if record_gpu_memory else ()
             checkpoint = Path("checkpoints") / f"epoch_{epoch:03d}"
             target = args.out / checkpoint
             model.save_pretrained(target, safe_serialization=True)
             checkpoint_hash = digest(target / "model.safetensors")
             write_json(target / "input_spec.json", dict(spec, weights_sha256=checkpoint_hash))
-            writer.writerow((epoch, *tr, *va, lr, train_seconds, val_seconds, checkpoint.as_posix(), checkpoint_hash))
+            writer.writerow((epoch, *tr, *va, lr, train_seconds, val_seconds, checkpoint.as_posix(), checkpoint_hash, *memory))
             f.flush()
             print(f"Epoch {epoch}/{args.epochs} · train {tr[0]:.6f} · val {va[0]:.6f}", flush=True)
 

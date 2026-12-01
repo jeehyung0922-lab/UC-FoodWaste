@@ -193,17 +193,18 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
     loaders = [DataLoader(ds, batch_size=BATCH, shuffle=shuffle, num_workers=0, pin_memory=True,
                           generator=torch.Generator().manual_seed(SEED))
                for ds, shuffle in ((dataset, True), (val_dataset, False))]
-    optimizer = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=WD)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=getattr(args, "search_lr", LR), weight_decay=WD)
     scaler = torch.amp.GradScaler("cuda", enabled=True)
     assert not optimizer.state
     spec = dict(model="SegFormer-B0", modalities=controls["modalities"], grid_hw=[512, 768], label2id=labels,
                 normalization=normalization, sources=sources, train_images=len(dataset),
                 split_sha256_lf=split_sha, validation_ids_sha256=val_sha)
     if record_gpu_memory:
-        spec.update(architecture=model.config.sssa_stem, initialization=identity["initialization"],
-                    validation_npz_sha256=val_npz_sha256,
+        spec.update(validation_npz_sha256=val_npz_sha256,
                     parameters=sum(p.numel() for p in model.parameters()),
                     stem_parameters=sum(p.numel() for p in model.segformer.encoder.patch_embeddings[0].proj.parameters()))
+        if hasattr(model.config, "sssa_stem"):
+            spec.update(architecture=model.config.sssa_stem, initialization=identity["initialization"])
     args.out.mkdir(parents=True, exist_ok=False)
     cfg = dict(experiment=args.experiment, loss=args.loss, gamma=args.gamma, alpha_fp=args.alpha_fp,
                beta_fn=args.beta_fn, smoothing=args.smoothing, epochs=args.epochs, controls=controls,
@@ -217,6 +218,9 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
         cfg["normalization_manifest_sha256"] = digest(args.normalization_manifest)
     if record_gpu_memory:
         cfg.update(parameters=spec["parameters"], stem_parameters=spec["stem_parameters"])
+    if getattr(args, "search_trial", None):
+        cfg["search_trial"] = args.search_trial
+        cfg["search_learning_rate"] = args.search_lr
     write_json(args.out / "run_config.json", cfg)
     columns = ("epoch", "train_loss", "train_pixel_term", "train_overlap_term", "val_loss", "val_pixel_term",
                "val_overlap_term", "learning_rate", "train_seconds", "val_seconds", "checkpoint", "checkpoint_sha256")
@@ -242,12 +246,15 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
             torch.cuda.synchronize(device)
             val_seconds = time.perf_counter() - start
             memory = (train_peak, torch.cuda.max_memory_allocated(device)) if record_gpu_memory else ()
-            checkpoint = Path("checkpoints") / f"epoch_{epoch:03d}"
-            target = args.out / checkpoint
-            model.save_pretrained(target, safe_serialization=True)
-            checkpoint_hash = digest(target / "model.safetensors")
-            write_json(target / "input_spec.json", dict(spec, weights_sha256=checkpoint_hash))
-            writer.writerow((epoch, *tr, *va, lr, train_seconds, val_seconds, checkpoint.as_posix(), checkpoint_hash, *memory))
+            checkpoint_path, checkpoint_hash = "", ""
+            if epoch in getattr(args, "search_checkpoints", range(1, args.epochs + 1)):
+                checkpoint = Path("checkpoints") / f"epoch_{epoch:03d}"
+                target = args.out / checkpoint
+                model.save_pretrained(target, safe_serialization=True)
+                checkpoint_hash = digest(target / "model.safetensors")
+                write_json(target / "input_spec.json", dict(spec, weights_sha256=checkpoint_hash))
+                checkpoint_path = checkpoint.as_posix()
+            writer.writerow((epoch, *tr, *va, lr, train_seconds, val_seconds, checkpoint_path, checkpoint_hash, *memory))
             f.flush()
             print(f"Epoch {epoch}/{args.epochs} · train {tr[0]:.6f} · val {va[0]:.6f}", flush=True)
 

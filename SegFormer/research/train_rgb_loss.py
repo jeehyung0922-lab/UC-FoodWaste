@@ -128,28 +128,31 @@ def run_epoch(model, loader, args, aligned_logits, device, optimizer=None, scale
     return (totals / seen).tolist()
 
 
-def train(args):
+def train(args, *, modalities=("rgb",), prepared_normalization=None, state_validator=initial_identity,
+          controls=CONTROL):
     from segformer import (LABELS, SPLIT_SHA, VAL_SHA, Samples, SensorInputs, TrainingMasks,
                            aligned_logits, check_b0, fit_normalization, select_device, split_ids)
     from transformers import SegformerForSemanticSegmentation
     import transformers
 
-    identity = initial_identity(args.initial_state)
+    identity = state_validator(args.initial_state)
     split = split_ids(args.split)
     train_names, val_names = split["train"], sorted(split["val"])
     if len(train_names) != 374 or len(val_names) != 84:
         raise ValueError("Expected the fixed 374 Train and 84 Validation samples")
     device = select_device("cuda")
-    for key, value in dict(rgb_dir=None, msi_dir=None, thermal_dir=None, msi_bands=None,
-                           thermal_bands=None, rgb_order="rgb", rgb_scale=1.0).items():
+    for key, value in dict(rgb_dir=None, msi_dir=None, thermal_dir=None, rgb_order="rgb", rgb_scale=1.0).items():
         setattr(args, key, value)
-    train_input, val_input = [SensorInputs(args, ["rgb"], ids) for ids in (train_names, val_names)]
+    if modalities == ("rgb",):
+        args.msi_bands = args.thermal_bands = None
+    train_input, val_input = [SensorInputs(args, list(modalities), ids) for ids in (train_names, val_names)]
     train_masks = TrainingMasks(args.masks, train_names)
     try:
         # Use the flat approved binary mask folder for Validation.
         val_masks = TrainingMasks(args.val_masks, val_names)
         try:
-            normalization = fit_normalization(train_input, train_names)
+            normalization = (fit_normalization(train_input, train_names) if prepared_normalization is None
+                             else prepared_normalization(train_input, train_names))
             dataset = Samples(train_input, train_names, normalization, train_masks)
             if args.weight_maps:
                 dataset = WeightedSamples(dataset, WeightMaps(args.weight_maps, train_names, args.split, train_masks))
@@ -160,9 +163,12 @@ def train(args):
                 for image_id, path in sensor.packed_files.items():
                     content.update(f"{image_id}:{digest(path)}:{mask_digest(masks.read(image_id))}\n".encode())
                 fingerprints[name] = content.hexdigest()
+            expected = getattr(args, "expected_data_sha256", None)
+            if expected is not None and fingerprints != expected:
+                raise ValueError("Train/Validation input or mask fingerprints differ from T02")
             log_training(args, identity, device, dataset, val_dataset, train_input.source_info(),
                          normalization, LABELS, SPLIT_SHA, VAL_SHA, fingerprints, aligned_logits, check_b0,
-                         SegformerForSemanticSegmentation, transformers.__version__)
+                         SegformerForSemanticSegmentation, transformers.__version__, controls)
         finally:
             val_masks.close()
     finally:
@@ -170,12 +176,13 @@ def train(args):
 
 
 def log_training(args, identity, device, dataset, val_dataset, sources, normalization,
-                 labels, split_sha, val_sha, fingerprints, aligned_logits, check_b0, model_class, transformers_version):
+                 labels, split_sha, val_sha, fingerprints, aligned_logits, check_b0, model_class, transformers_version,
+                 controls=CONTROL):
     model, details = model_class.from_pretrained(args.initial_state, local_files_only=True,
                                                 use_safetensors=True, output_loading_info=True)
     check_b0(model.config)
-    if any(details.values()) or model.config.num_channels != 3 or model.config.label2id != labels:
-        raise ValueError(f"Incompatible shared RGB checkpoint: {details}")
+    if any(details.values()) or model.config.num_channels != val_dataset.num_channels or model.config.label2id != labels:
+        raise ValueError(f"Incompatible shared checkpoint: {details}")
     model.to(device)
     seed_training()
     loaders = [DataLoader(ds, batch_size=BATCH, shuffle=shuffle, num_workers=0, pin_memory=True,
@@ -184,18 +191,20 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
     optimizer = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=WD)
     scaler = torch.amp.GradScaler("cuda", enabled=True)
     assert not optimizer.state
-    spec = dict(model="SegFormer-B0", modalities=["rgb"], grid_hw=[512, 768], label2id=labels,
+    spec = dict(model="SegFormer-B0", modalities=controls["modalities"], grid_hw=[512, 768], label2id=labels,
                 normalization=normalization, sources=sources, train_images=len(dataset),
                 split_sha256_lf=split_sha, validation_ids_sha256=val_sha)
     args.out.mkdir(parents=True, exist_ok=False)
     cfg = dict(experiment=args.experiment, loss=args.loss, gamma=args.gamma, alpha_fp=args.alpha_fp,
-               beta_fn=args.beta_fn, smoothing=args.smoothing, epochs=args.epochs, controls=CONTROL,
+               beta_fn=args.beta_fn, smoothing=args.smoothing, epochs=args.epochs, controls=controls,
                checkpoint_selection=None, initial_state=identity, optimizer_initial_state="empty",
                weight_map_manifest_sha256=digest(args.weight_maps / "manifest.json") if args.weight_maps else None,
                python=platform.python_version(), platform=platform.platform(), torch=torch.__version__,
                cuda=torch.version.cuda, transformers=transformers_version, gpu=torch.cuda.get_device_name(device),
                git=git_state(), split_sha256_lf=split_digest(args.split), data_sha256=fingerprints,
                evaluation_space="fixed Validation 84")
+    if getattr(args, "normalization_manifest", None):
+        cfg["normalization_manifest_sha256"] = digest(args.normalization_manifest)
     write_json(args.out / "run_config.json", cfg)
     columns = ("epoch", "train_loss", "train_pixel_term", "train_overlap_term", "val_loss", "val_pixel_term",
                "val_overlap_term", "learning_rate", "train_seconds", "val_seconds", "checkpoint", "checkpoint_sha256")

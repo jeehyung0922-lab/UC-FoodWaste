@@ -1,6 +1,6 @@
 # SF-MM-M01 · SegFormer-B0 RGB + MSI + Thermal Early Fusion
 
-**상태** 구현 및 로컬 사전 검증. 실제 초기 상태 확장·SegFormer 모델 Smoke·GPU 학습 성능은 서버 검증 대상이다.
+**상태** 20 Epoch 학습 산출물 검증 및 공통 Validation 평가 완료. 모든 결과는 단일 seed 42의 잠정 결과다.
 
 ## 목적과 비교 기준
 
@@ -15,7 +15,7 @@ SF-RGB-T02의 Focal + Dice를 유지하고 RGB에 MSI·Thermal을 함께 추가�
 | 공통 평가 | 주 비교 Epoch 20. 보조 후보 5·10·15·17·20. Common Evaluator v0.1과 글로벌 FPR ≤2% 및 기존 Threshold 선정 |
 | 주 지표와 보조 지표 | <5,000 px 탐지 수·Recall, <1,000 px 및 전체 Region Recall, AUsPRO, sPRO, IoU, Pixel Recall, Precision, 크기·재질·그룹별 집계 |
 
-기존 갈래의 보조 후보 선정 기준을 사용한다. 소형 탐지 수 → 전체 탐지 수 → AUsPRO → 더 이른 Epoch다. M01 결과는 미측정이다.
+기존 갈래의 보조 후보 선정 기준을 사용한다. 소형 탐지 수 → 전체 탐지 수 → AUsPRO → 더 이른 Epoch다.
 
 ## 초기화 및 구현
 
@@ -84,3 +84,51 @@ foreach ($e in @(5,10,15,17,20)) {
 로컬에서 Train·Validation 458개의 NPZ 헤더와 H512×W768×19 형식, 합성 19채널 projection의 FP32 동등성과 추가 16채널 gradient, 기존 Focal + Dice 재사용을 확인했다. Train·Validation NPZ와 로더가 생성한 Binary GT를 합산한 지문은 각 분할에서 T02 기록과 일치했다. 원본 통계 함수로 Train 374장만 계산한 통계는 `runs/segformer/SF-MM-M01_preflight/train_normalization.json`에 저장했다. SHA-256은 `65f6c79ce7309448c74515437587f04cb65c6e1299124a0f043c35f1bb96530d`이다.
 
 로컬에 Transformers·safetensors와 T02의 실제 `initial_rgb_loss_v1` 파일이 없으므로 실제 SegFormer의 확장, save/reload, CPU/GPU 출력 검증 및 RGB full-model 실행은 서버에서 수행한다. 합성 텐서 상태의 직렬화·재로딩과 Common Evaluator의 메타데이터 검증 경로는 로컬에서 확인했다. 원본 10개 파일은 ZIP 바이트와 일치했다. 비교 결과는 같은 Split과 seed에서 관측한 Validation 결과로 보고한다.
+## Validation 결과
+
+Epoch 20을 주 비교로 고정했다. Common Evaluator v0.1의 글로벌 Pixel FPR ≤2% 제약과 기존 Threshold 선정 순서(전체 Region Recall, sPRO, 높은 Threshold)를 그대로 적용했다. M01 다섯 후보를 새로 평가하고 기존 T02 다섯 후보는 입력과 평가기 해시 일치 확인 후 재사용했다.
+
+| 지표 | T02 RGB | M01 19채널 | M01 − T02 |
+|---|---:|---:|---:|
+| Threshold | 0.140 | 0.087 | −0.053 |
+| 전체 Region Recall | 95.4545% · 231/242 | 96.2810% · 233/242 | +0.8264%p · +2개 |
+| 미탐지 Polygon | 11 | 9 | −2개 |
+| <5,000 px Recall | 76.1905% · 32/42 | 78.5714% · 33/42 | +2.3810%p · +1개 |
+| <1,000 px Recall | 50.0000% · 6/12 | 50.0000% · 6/12 | 0%p · 0개 |
+| AUsPRO | 0.915726 | 0.922995 | +0.007269 |
+| sPRO | 95.9398% | 96.6581% | +0.7183%p |
+| IoU | 85.2463% | 87.2809% | +2.0346%p |
+| Pixel Recall | 94.1840% | 96.4214% | +2.2374%p |
+| Pixel Precision | 89.9831% | 90.2029% | +0.2198%p |
+| Pixel FPR | 1.9970% | 1.9947% | −0.0023%p |
+
+| Epoch | T02 소형 / 전체 탐지 | M01 소형 / 전체 탐지 |
+|---|---:|---:|
+| 5 | 26/42 · 225/242 | 33/42 · 233/242 |
+| 10 | 31/42 · 230/242 | **35/42 · 235/242** |
+| 15 | **33/42 · 232/242** | 33/42 · 232/242 |
+| 17 | 32/42 · 231/242 | 30/42 · 229/242 |
+| 20 | 32/42 · 231/242 | 33/42 · 233/242 |
+
+보조 규칙에서 T02 Epoch 15와 M01 Epoch 10이 선정됐다. M01 Epoch 19의 Validation Loss가 0.26022로 해당 Run에서 가장 낮았으며 사전에 정한 후보 밖이므로 보조 선정에서 제외했다. Epoch 20 Train/Validation Loss는 T02 0.12114/0.37060, M01 0.11689/0.32315였다. 기록된 Train 시간 합계는 각각 1,106.4초와 1,570.1초였다.
+
+## Region 대응과 오탐
+
+- 크기별 탐지는 1,000–4,999 px 26/30 → 27/30, 5,000–9,999 px 37/38 → 38/38, 10,000 px 이상 162/162 → 162/162였다. 재질별로는 hard plastic 30/32 → 31/32, soft plastic 58/64 → 59/64, glass 97/100 및 metal 46/46 유지였다.
+- 신규 탐지는 `image000006:p003`(hard plastic, 7,982 px), `image000166:p002`(soft plastic, 1,735 px), `image000360:p002`(glass, 746 px)였다. 신규 미탐은 `image000005:p005`(glass, 925 px)였다. 두 모델 공통 미탐 8개는 모두 5,000 px 미만이고 그중 5개는 1,000 px 미만이었다.
+- 746 px 유리 Polygon의 overlap은 0% → 100%였고, 같은 이미지의 별도 유리 Polygon `image000360:p006`은 0% → 8.94%로 탐지 기준에 미달했다. 반대로 925 px 유리 Polygon은 12.43% → 0%였다. 이 사례 쌍은 같은 재질 안에서도 입력 추가에 따른 변화가 영역마다 달랐음을 보여준다.
+- 그룹 A/B/C/D의 Pixel FPR은 각각 2.9727% → 2.9880%, 0.2143% → 0.2820%, 0.1502% → 0.1520%, 2.6068% → 2.3368%였다. 글로벌 FPR 상한은 전체 배경 픽셀에 적용된다. 전체 Region 탐지 증가 2개는 A에서 관측됐다. B에는 공식 GT Region이 없어 Region Recall을 정의할 수 없다.
+- Group B의 `image000300` FP는 16,852 → 20,609 px(+3,757 px)였다. 기존 Annotation Audit의 주석 누락 의심을 유지하고 공식 GT 기준 FP 그대로 집계했다. `image000303`의 FP는 0 → 1,570 px였고 B의 FP 발생 이미지는 1/20 → 2/20이었다.
+
+## 검증 근거와 GPU Smoke
+
+- 실제 로컬 파일에서 Validation 확률맵 840개(모델·Epoch당 84개)의 이름과 SHA-256, 10개 후보 가중치의 SHA-256, 입력 메타데이터 및 평가기 소스·프로토콜 해시를 대조했다. 고정 Split, Polygon 원본 CSV의 기록 해시, Region Manifest, Binary GT와 Polygon 픽셀 아카이브 해시가 동일했고 242개 Region의 ID·면적·재질을 대조했다.
+- 두 Run의 Focal + Dice, seed, LR, 배치, AMP, 셔플, 빈 초기 Optimizer 상태와 Train/Validation 입력·GT 지문 기록이 일치했다. 의도된 변경은 19채널 입력과 첫 Projection 확장, MSI·Thermal의 Train-only 정규화였다. 로컬에서 확장 초기 가중치와 설정 파일 해시, Projection `[32,19,7,7]`의 추가 16채널이 정확히 0임을 확인했다. 정규화 기록 해시와 Train ID 374개도 대조했다.
+- RGB 공통 초기 파일은 로컬에 없었다. M01에 포함된 시작 상태의 RGB 식별 정보는 T02 Run 기록과 일치한다. 원본 RGB 텐서 전체와의 대조는 아래 서버 Smoke 기록에 근거한다. T02(`a6475db`)와 M01(`ee346bc`)은 기록된 Git revision이 다르고 양쪽 모두 dirty였다. 전체 서버 변경분, 데이터 지문 재산출 및 정규화 통계 재계산은 미검증이다.
+- RTX 5090 서버 Smoke 기록에서 전체 상태 텐서 검증이 통과했다. CUDA 기본 TF32의 raw logits 최대 절대 차이는 `2.639833837747574e-05`였다. CUDA IEEE FP32와 CPU FP32에서 각각 동일 백엔드 내부 비교 최대 차이는 0이었다. AMP Backward와 추가 16채널 gradient가 통과했고 합성 배치 피크 GPU 할당량은 `1431101440` bytes였다. 기존 허용오차를 유지했고 IEEE 설정은 Smoke 진단에 사용했다. 실제 학습 설정은 FP16 AMP로 기록됐다.
+
+## 해석과 후속 실험
+
+단일 seed 42의 Validation 결과에서 19채널 Early Fusion은 Epoch 20의 IoU와 전체 Region Recall을 높였고, 소형 탐지는 순증 1개였다. 초소형 탐지 수는 같았고 해당 Region 구성이 바뀌었다. MSI와 Thermal의 개별 기여 및 반복 seed 안정성은 미확인이다. S-SSA 검증 시 M01과 동일한 19채널, 데이터·정규화, Loss, 학습 예산과 평가 규칙을 고정하고 Fusion 방식을 비교한다. 소형·초소형 탐지 수, 신규 미탐과 Group B FP를 사전에 확인 항목으로 두고, 센서 개별 기여는 RGB+MSI와 RGB+Thermal의 별도 비교로 검증할 수 있다.
+
+로컬 산출물은 `runs/segformer/multimodal_comparison/`의 `comparison.json`, `epoch20_comparison.csv`, `all_epoch_metrics.csv`, `secondary_selection.csv`, `size_material_recall.csv`, `group_metrics.csv`, `epoch20_region_changes.csv`, `epoch20_image_fp.csv`, 비교 PNG 6개와 검증용 RGB Overlay 4개에 보존했다.

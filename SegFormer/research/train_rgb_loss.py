@@ -25,10 +25,11 @@ CONTROL = dict(model="SegFormer-B0", modalities=["rgb"], grid_hw=[512, 768], see
                amp_float16=True, augmentation="none", shuffle=True, num_workers=0)
 
 
-def seed_training():
-    random.seed(SEED)
-    np.random.seed(SEED)
-    torch.manual_seed(SEED)
+def seed_training(seed=SEED):
+    random.seed(seed)
+    np.random.seed(seed)
+    # PyTorch seeds the CPU and CUDA generators through this call.
+    torch.manual_seed(seed)
     torch.backends.cudnn.benchmark = False
 
 
@@ -96,6 +97,27 @@ class WeightedSamples(Dataset):
     def __getitem__(self, index):
         tensor, target = self.samples[index]
         return tensor, target, torch.from_numpy(self.weights.read(self.samples.names[index]))
+
+
+class OrderAudit(Dataset):
+    """Record actual train sample IDs in a single-worker loader."""
+    def __init__(self, dataset):
+        self.dataset = dataset
+        self.seen = []
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def __getitem__(self, index):
+        self.seen.append(self.dataset.names[index])
+        return self.dataset[index]
+
+    def epoch_digest(self):
+        if sorted(self.seen) != sorted(self.dataset.names):
+            raise ValueError("Train sample order does not cover the fixed split exactly once")
+        result = hashlib.sha256(("\n".join(self.seen)+"\n").encode()).hexdigest()
+        self.seen.clear()
+        return result
 
 
 def run_epoch(model, loader, args, aligned_logits, device, optimizer=None, scaler=None):
@@ -189,10 +211,14 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
     if any(details.values()) or model.config.num_channels != val_dataset.num_channels or model.config.label2id != labels:
         raise ValueError(f"Incompatible shared checkpoint: {details}")
     model.to(device)
-    seed_training()
+    requested_seed = getattr(args,"multiseed_seed",None)
+    track_order = requested_seed is not None
+    seed = requested_seed if track_order else SEED
+    seed_training(seed)
+    ordered_dataset = OrderAudit(dataset) if track_order else dataset
     loaders = [DataLoader(ds, batch_size=BATCH, shuffle=shuffle, num_workers=0, pin_memory=True,
-                          generator=torch.Generator().manual_seed(SEED))
-               for ds, shuffle in ((dataset, True), (val_dataset, False))]
+                          generator=torch.Generator().manual_seed(seed))
+               for ds, shuffle in ((ordered_dataset, True), (val_dataset, False))]
     optimizer = torch.optim.AdamW(model.parameters(), lr=getattr(args, "search_lr", LR), weight_decay=WD)
     scaler = torch.amp.GradScaler("cuda", enabled=True)
     assert not optimizer.state
@@ -221,11 +247,17 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
     if getattr(args, "search_trial", None):
         cfg["search_trial"] = args.search_trial
         cfg["search_learning_rate"] = args.search_lr
+    if track_order:
+        cfg["multiseed"] = dict(seed=seed, shuffle_generator_seed=seed, num_workers=0,
+            deterministic_algorithms=torch.are_deterministic_algorithms_enabled(),
+            cudnn_deterministic=torch.backends.cudnn.deterministic, cudnn_benchmark=torch.backends.cudnn.benchmark)
     write_json(args.out / "run_config.json", cfg)
     columns = ("epoch", "train_loss", "train_pixel_term", "train_overlap_term", "val_loss", "val_pixel_term",
                "val_overlap_term", "learning_rate", "train_seconds", "val_seconds", "checkpoint", "checkpoint_sha256")
     if record_gpu_memory:
         columns += ("train_peak_allocated_bytes", "val_peak_allocated_bytes")
+    if track_order:
+        columns += ("train_order_sha256",)
     with (args.out / "epochs.csv").open("x", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(columns)
@@ -246,6 +278,7 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
             torch.cuda.synchronize(device)
             val_seconds = time.perf_counter() - start
             memory = (train_peak, torch.cuda.max_memory_allocated(device)) if record_gpu_memory else ()
+            order = (ordered_dataset.epoch_digest(),) if track_order else ()
             checkpoint_path, checkpoint_hash = "", ""
             if epoch in getattr(args, "search_checkpoints", range(1, args.epochs + 1)):
                 checkpoint = Path("checkpoints") / f"epoch_{epoch:03d}"
@@ -254,7 +287,7 @@ def log_training(args, identity, device, dataset, val_dataset, sources, normaliz
                 checkpoint_hash = digest(target / "model.safetensors")
                 write_json(target / "input_spec.json", dict(spec, weights_sha256=checkpoint_hash))
                 checkpoint_path = checkpoint.as_posix()
-            writer.writerow((epoch, *tr, *va, lr, train_seconds, val_seconds, checkpoint_path, checkpoint_hash, *memory))
+            writer.writerow((epoch, *tr, *va, lr, train_seconds, val_seconds, checkpoint_path, checkpoint_hash, *memory, *order))
             f.flush()
             print(f"Epoch {epoch}/{args.epochs} · train {tr[0]:.6f} · val {va[0]:.6f}", flush=True)
 

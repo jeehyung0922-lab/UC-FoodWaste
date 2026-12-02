@@ -78,10 +78,10 @@ def val_contract(split):
     return ids,hashlib.sha256(("\n".join(ids)+"\n").encode()).hexdigest()
 
 
-def verify_training(attempt,trial,baseline):
+def verify_training(attempt,trial,baseline,*,epochs=30,checkpoints=EPOCHS,experiment=None):
     cfg=read(attempt/"run_config.json")
-    if (cfg["experiment"]!=f"SF-HPO-{trial['model']}-{trial['trial']}"
-            or cfg["search_trial"]!=trial["trial"] or cfg["epochs"]!=30 or cfg["gamma"]!=trial["gamma"]
+    if (cfg["experiment"]!=(experiment or f"SF-HPO-{trial['model']}-{trial['trial']}")
+            or cfg["search_trial"]!=trial["trial"] or cfg["epochs"]!=epochs or cfg["gamma"]!=trial["gamma"]
             or cfg["search_learning_rate"]!=float(trial["lr"])
             or cfg["optimizer_initial_state"]!="empty" or cfg["loss"]!="focal-dice"):
         raise ValueError("Training settings do not match the trial")
@@ -90,15 +90,15 @@ def verify_training(attempt,trial,baseline):
         if cfg.get(key)!=baseline.get(key):
             raise ValueError(f"Training provenance differs from reference: {key}")
     log=rows(attempt/"epochs.csv")
-    if [int(r["epoch"]) for r in log]!=list(range(1,31)):
-        raise ValueError("Expected 30 consecutive Epoch records")
+    if [int(r["epoch"]) for r in log]!=list(range(1,epochs+1)):
+        raise ValueError(f"Expected {epochs} consecutive Epoch records")
     for row in log:
         n=int(row["epoch"])
         if float(row["learning_rate"])!=float(trial["lr"]) or not all(
             math.isfinite(float(row[k])) for k in ("train_loss","val_loss","train_seconds","val_seconds","train_peak_allocated_bytes")
         ):
             raise ValueError(f"Invalid training record in Epoch {n}")
-        checkpoint=f"checkpoints/epoch_{n:03d}" if n in EPOCHS else ""
+        checkpoint=f"checkpoints/epoch_{n:03d}" if n in checkpoints else ""
         if row["checkpoint"]!=checkpoint or bool(row["checkpoint_sha256"])!=bool(checkpoint):
             raise ValueError(f"Unexpected checkpoint record at Epoch {n}")
         if checkpoint:
@@ -148,6 +148,8 @@ def candidate_path(attempt,epoch,version):
 def command(args,trial,action,out,ck=None):
     cmd=[sys.executable,"-B",str(Path(__file__).with_name("hyperparameter_worker.py")),action]
     options={k:trial[k] for k in ("model","trial","lr","gamma")}
+    if "seed" in trial:
+        options["multiseed_seed"]=trial["seed"]
     for k in ("references","split","npz_dir","masks","val_masks"):
         options[k]=getattr(args,k)
     options["out"]=out

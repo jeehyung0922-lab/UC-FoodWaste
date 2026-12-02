@@ -66,6 +66,10 @@ def setup(args):
     args.search_lr=args.lr
     args.search_checkpoints=(10,20,30)
     args.epochs,args.loss,args.weight_maps=30,"focal-dice",None
+    if getattr(args,"multiseed_seed",None) is not None:
+        args.experiment=f"SF-MultiSeed-{model}-{args.multiseed_seed}"
+        args.epochs=30 if model=="sssa" else 20
+        args.search_checkpoints=(args.epochs,)
     args.expected_data_sha256=baseline["data_sha256"]
     for key in ("alpha_fp","beta_fn","smoothing"):
         setattr(args,key,baseline[key])
@@ -154,6 +158,7 @@ def main():
     parser.add_argument("--lr",required=True,type=float)
     parser.add_argument("--gamma",required=True,type=int)
     parser.add_argument("--worker-lock",required=True,type=Path)
+    parser.add_argument("--multiseed-seed",type=int,choices=range(43,53),default=argparse.SUPPRESS)
     for k in ("references","split","npz-dir","masks","val-masks","out","checkpoint"):
         parser.add_argument("--"+k,type=Path,required=k!="checkpoint")
     args=parser.parse_args()

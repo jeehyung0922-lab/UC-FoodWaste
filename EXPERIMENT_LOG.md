@@ -12,7 +12,7 @@
 | [SF-MM-M01](docs/experiments/SF-MM-M01.md) | 20 Epoch · 공통 Validation 완료(잠정, seed 42) | 19채널 Early Fusion, Epoch 20 소형 33/42 · 전체 233/242 · FPR 1.9947%. 보조 Epoch 10 소형 35/42 · 전체 235/242 |
 | [SF-MM-M02](docs/experiments/SF-MM-M02.md) | 20 Epoch · 공통 Validation 및 센서 제거 분석 완료(잠정, seed 42) | Epoch 20 Full 전체 230/242 · 소형 32/42 · 초소형 7/12 · FPR 1.9988%. 센서 제거 FPR 제약하 전체 182/242(No MSI), 211/242(No Thermal), 65/242(RGB-only) |
 | [SF-MM-M01 Ablation](docs/experiments/SF-MM-M01-Ablation.md) | 공통 Validation 비교 완료(잠정, seed 42) | FPR 제약의 전체 탐지 M01/M02는 No MSI 218/182, No Thermal 232/211, RGB-only 211/65. 두 모델은 각자의 센서 제거 지점을 사용 |
-| [Phase 8 HPO](docs/experiments/SF-Hyperparameter-Tuning.md) | 구현 및 로컬 검증 · 서버 사전 검증 대기 | RGB·Early Fusion·S-SSA 독립 Grid Search, 27회 학습 및 81개 Validation 후보. 기존 Controlled Comparison 보존 |
+| [Phase 8 HPO](docs/experiments/SF-Hyperparameter-Tuning.md) | 27회 학습 및 81개 공통 Validation 평가 완료(잠정, seed 42) | 모델별 선택 RGB H08/E20 232·33·7, Early Fusion H08/E20 237·37·8, S-SSA H07/E30 235·35·7(전체·소형·초소형). 기존 Controlled Comparison 보존 |
 
 SegFormer-B0 RGB를 후속 연구의 Base Model로 확정했다. Common Evaluator v0.1에서 기존 CPU FP32와 RTX 5090 재현의 고정·재선정 Threshold가 모두 0.137이었다. 탐지 ID는 동일했으며 혼동행렬과 확률맵 파일 해시는 달랐다. 미탐 13개 중 12개는 5,000 px 미만이다. YOLO26s-sem과 DeepLabV3+는 초기 비교 이력으로 유지한다. JPG와 NPZ 전처리 차이가 있어 아키텍처의 독립적 우월성을 결론 내리지 않는다. [원본 식별 정보](SegFormer/OVERVIEW.md) · [재현 검증과 Error Analysis](docs/experiments/SF-RGB-R01.md)
 

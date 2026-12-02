@@ -35,8 +35,14 @@ def evaluate_search(args):
     results,strata,groups,history=[],[],[],{}
     args.out.mkdir(parents=True,exist_ok=True)
     for trial,item in zip(grid(),manifest["trials"],strict=True):
-        if item["trial"]!=trial:
+        # The server release wrote flat trial fields; earlier local exports nested them.
+        recorded = item["trial"] if isinstance(item["trial"],dict) else {k:item[k] for k in trial}
+        if recorded!=trial:
             raise ValueError("Manifest trial order differs")
+        status=read(args.root/trial["folder"]/"status.json")
+        if (status["state"]!="completed" or status["attempt"]!=item["attempt"]
+                or status["exports"]!=item["exports"]):
+            raise ValueError(f"Completed trial status differs from search manifest: {trial['folder']}")
         base=args.references/MODELS[trial["model"]]
         if sha(base/"run_config.json")!=plan["reference_config_sha256"][base.name]:
             raise ValueError("Controlled run configuration differs from server reference")

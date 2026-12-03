@@ -14,6 +14,7 @@
 | [SF-MM-M01 Ablation](docs/experiments/SF-MM-M01-Ablation.md) | 공통 Validation 비교 완료(잠정, seed 42) | FPR 제약의 전체 탐지 M01/M02는 No MSI 218/182, No Thermal 232/211, RGB-only 211/65. 두 모델은 각자의 센서 제거 지점을 사용 |
 | [Phase 8 HPO](docs/experiments/SF-Hyperparameter-Tuning.md) | 27회 학습 및 81개 공통 Validation 평가 완료(잠정, seed 42) | 모델별 선택 RGB H08/E20 232·33·7, Early Fusion H08/E20 237·37·8, S-SSA H07/E30 235·35·7(전체·소형·초소형). 기존 Controlled Comparison 보존 |
 | [Phase 8-B Multi-seed](docs/experiments/SF-Multiseed.md) | 구현 및 합성 사전 검증 · 서버 실행 승인 대기 | 확정 설정 고정, Seed 43–52 대응 비교. Validation 전체 완료 후 Freeze 및 별도 승인 Gate |
+| [Phase 9 Inference Benchmark](docs/experiments/SF-Inference-Benchmark.md) | 구현 및 로컬 검증 · RTX 5090 사전 검증 대기 | 동결된 30개 체크포인트, Batch 1·2 FP32 CUDA 추론 비용과 확정 Holdout 성능 비교 |
 
 SegFormer-B0 RGB를 후속 연구의 Base Model로 확정했다. Common Evaluator v0.1에서 기존 CPU FP32와 RTX 5090 재현의 고정·재선정 Threshold가 모두 0.137이었다. 탐지 ID는 동일했으며 혼동행렬과 확률맵 파일 해시는 달랐다. 미탐 13개 중 12개는 5,000 px 미만이다. YOLO26s-sem과 DeepLabV3+는 초기 비교 이력으로 유지한다. JPG와 NPZ 전처리 차이가 있어 아키텍처의 독립적 우월성을 결론 내리지 않는다. [원본 식별 정보](SegFormer/OVERVIEW.md) · [재현 검증과 Error Analysis](docs/experiments/SF-RGB-R01.md)
 

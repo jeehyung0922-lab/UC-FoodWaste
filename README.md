@@ -1,6 +1,9 @@
 # UC-FoodWaste · SegFormer-B0 연구 저장소
 
-현재 연구의 Base Model은 SegFormer-B0다. 기존 RGB 체크포인트의 Validation 지표 수준 재현을 확인했다. 후속 연구는 소형 이물질과 MSI·Thermal 활용에 집중하며, 구체적인 실험 방법은 Error Analysis 검수 후 확정한다.
+SegFormer-B0 연구를 완료했다. Validation에서 19채널 Early Fusion을 대표 모델로 선정하고 Seed별 Threshold를 동결한 뒤 Holdout에서 검증했다. Holdout 평균 소형 Region Recall은 67.31%였으며, 사전 지정 비교는 Holm 보정 후 유의수준 0.05를 충족하지 않았다.
+
+- [최종 연구 보고서](docs/experiments/final_segformer/final_research_report.md)
+- [최종 분석 재현 및 외부 입력 안내](docs/experiments/final_segformer/results_index.md)
 
 - [SegFormer 독립 설치·실행 및 서버 검증](SegFormer/README.md)
 - [팀원 원본·Split·체크포인트 식별 기록](SegFormer/OVERVIEW.md)

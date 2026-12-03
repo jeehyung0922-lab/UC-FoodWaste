@@ -105,3 +105,9 @@ Small Region은 평가 격자에서 5,000 px 미만이다. 새 실험은 완료�
 ### 팀 공통 평가 재현
 
 팀 평가기가 이미지 ID에 대응하는 H512×W768 이물질 확률과 GT를 받으면, 저장된 NPY 84장으로 재학습이나 재추론 없이 Validation을 재평가할 수 있다. GT의 원본/리사이즈 규칙, 연결성, 영역 제외 조건, sPRO/AUsPRO 산식, threshold 탐색·동률 처리를 팀 평가 코드로 확인해야 한다. 팀 포맷이 다르면 별도 어댑터나 재추론이 필요할 수 있다. 기존 산출물은 그대로 보관하고 공통 평가 결과는 별도 위치에 저장한다. 이번 확인에서 Test 산출물은 발견되지 않았고 추가 학습과 Test 평가는 실행하지 않았다.
+
+## Phase 10 — Final SegFormer Research Integration
+
+- 연구 종료. Phase 8-B Holdout과 Phase 9 비용 측정을 독립 검산하고, 별도 사후 정성 분석을 완료했다.
+- Validation 대표 모델은 Seg-19ch Early Fusion이다. Holdout 소형 Recall의 사전 지정 Holm 보정 검정은 유의수준 0.05를 충족하지 않았다.
+- [최종 결과](docs/experiments/final_segformer/final_research_report.md) · [재현 안내](docs/experiments/final_segformer/results_index.md)
